@@ -87,7 +87,7 @@ from SubViews.PubView import PubView
 from SubViews.PersonalStudyView import PersonalStudyView
 from SubViews.AdunanzeView import AdunanzeView
 from SubViews.PlaylistView import PlaylistView
-from Utility import Aggiornamenti, CatalogoMedia, JWPubManager, Lingua, Rete, tema
+from Utility import Aggiornamenti, CatalogoMedia, JWPubManager, Lingua, Rete, UltimOra, tema
 from Utility.JWPubManager import pub_dir_name
 from Utility.Structures.Generals import Document, Publication
 from Utility import Plugin
@@ -2842,6 +2842,8 @@ class SidebarView(QMainWindow):
             # qui diventa una schermata.  La Home non ha la pila, quindi se
             # aprisse la pagina da sola non potrebbe tornare indietro.
             schermata.notiziaAperta.connect(self._aperta_notizia)
+            if hasattr(schermata, "ultimOraAperta"):
+                schermata.ultimOraAperta.connect(self._aperta_ultimora)
             return schermata
         if titolo == "Biblioteca Digitale":
             # La sezione Media parte vuota e dice cosa fare: la
@@ -4804,6 +4806,31 @@ class SidebarView(QMainWindow):
             pub = getattr(w, "pub_web", None) if isinstance(w, NotiziaView) else None
             if pub is not None and not isinstance(pub, dict) and PubWeb.e_scaricata(pub):
                 w.scarico_finito(True)
+
+    def _aperta_ultimora(self, voce: dict) -> None:
+        """La fascia «ULTIM’ORA»: la notizia si legge dentro l'app."""
+        titolo = voce.get("etichetta") or voce.get("titolo", "")
+        schermata = NotiziaView(UltimOra.PAGINA, titolo)
+        link = voce.get("link", {})
+        schermata.linkPremuto.connect(
+            lambda href: self._link_ultimora(href, link.get(href, "")))
+        schermata.messaggio.connect(self._mostra_messaggio)
+        schermata.mostra_dati({"titolo": voce.get("titolo", ""),
+                               "occhiello": voce.get("etichetta", ""),
+                               "articolo_html": voce.get("testo", "")})
+        self.navigate(schermata)
+        self.set_titolo(titolo)
+
+    def _link_ultimora(self, href: str, testo: str) -> None:
+        """I link dell'avviso: un versetto apre la Bibbia, il resto la pagina."""
+        punto = UltimOra.versetto(href)
+        if punto is not None:
+            from types import SimpleNamespace
+            libro, capitolo, versetto = punto
+            self._apri_posizione_bibbia(
+                SimpleNamespace(identifier=versetto), libro, capitolo)
+        elif "jw.org" in href:
+            self._aperta_notizia(href, titolo_dato=testo.strip())
 
     def _link_notizia_premuto(self, href: str) -> None:
         """Un link dentro la notizia e' stato premuto.

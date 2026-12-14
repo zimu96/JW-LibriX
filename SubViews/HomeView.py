@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import time
 
-from PyQt6.QtCore import QPoint, QTimer, Qt, pyqtSignal as Signal
+from PyQt6.QtCore import QEvent, QPoint, QTimer, Qt, pyqtSignal as Signal
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
     QApplication,
@@ -57,7 +57,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from Utility import Aggiornamenti, Argomento, Notizie, Preferiti, tema
+from Utility import Aggiornamenti, Argomento, Notizie, Preferiti, UltimOra, tema
 from Utility.Stuff import icon
 
 # Le colonne della griglia, per larghezza di finestra.  Cinque com'e' nella
@@ -466,6 +466,120 @@ class _Cliccabile(QLabel):
             evento.accept()
             return
         super().mousePressEvent(evento)
+
+
+#: Ogni quanto si guarda se il sito ha messo o tolto l'«ULTIM’ORA».
+RICONTROLLO_ULTIMORA = 5 * 60 * 1000
+
+
+class _UltimOra(QWidget):
+    """La fascia «ULTIM’ORA» di jw.org, sopra il testo del giorno.
+
+    Nasce nascosta.  Nascosta non occupa niente (il suo margine sotto sta
+    dentro il widget): la Home torna su da sola quando il sito la toglie.
+    """
+
+    aperta = Signal(object)
+
+    def __init__(self, padre=None) -> None:
+        super().__init__(padre)
+        self._voce: dict = {}
+        self._in_corso = False
+
+        self._fascia = QFrame(self)
+        self._fascia.setObjectName("ultimora")
+        self._fascia.setCursor(Qt.CursorShape.PointingHandCursor)
+        # I colori sono quelli della fascia del sito, uguali nei due temi.
+        self._fascia.setStyleSheet(
+            "QFrame#ultimora { background: #0a224b; border: 1px solid #3a5a9c;"
+            " border-radius: 8px; }"
+            "QFrame#ultimora:hover { background: #12306a; }"
+            "QFrame#ultimora QLabel { background: transparent; border: none;"
+            " color: #ffffff; font-weight: 700; font-size: 15px; }")
+        self._testo = QLabel(self._fascia)
+        self._testo.setTextFormat(Qt.TextFormat.PlainText)
+        self._testo.setWordWrap(True)
+        freccia = QLabel("\u203a", self._fascia)
+        freccia.setStyleSheet("font-size: 22px;")
+
+        riga = QHBoxLayout(self._fascia)
+        riga.setContentsMargins(16, 11, 16, 11)
+        riga.setSpacing(12)
+        riga.addWidget(self._testo, 1)
+        riga.addWidget(freccia, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        esterno = QVBoxLayout(self)
+        esterno.setContentsMargins(0, 0, 0, 14)
+        esterno.addWidget(self._fascia)
+
+        self._fascia.installEventFilter(self)
+        self.setVisible(False)
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(RICONTROLLO_ULTIMORA)
+        self._timer.timeout.connect(self.controlla)
+        self._timer.start()
+
+        from Utility import Lingua
+        self.mostra(UltimOra.ricordato.get(Lingua.corrente_simbolo(), {}))
+
+    def eventFilter(self, oggetto, evento) -> bool:
+        if (evento.type() == QEvent.Type.MouseButtonRelease
+                and evento.button() == Qt.MouseButton.LeftButton
+                and oggetto.rect().contains(evento.position().toPoint())
+                and self._voce):
+            self.aperta.emit(dict(self._voce))
+            return True
+        return super().eventFilter(oggetto, evento)
+
+    def mostra(self, voce: dict) -> None:
+        """Mostra l'avviso; con un dizionario vuoto lo toglie."""
+        self._voce = voce or {}
+        if self._voce:
+            etichetta = self._voce.get("etichetta", "")
+            titolo = self._voce.get("titolo", "")
+            self._testo.setText(f"{etichetta}  |  {titolo}" if etichetta else titolo)
+        self.setVisible(bool(self._voce))
+
+    def riprendi(self) -> None:
+        """Mostra subito quello che si sa gia' (lo ha chiesto l'avvio)."""
+        from Utility import Lingua
+
+        lingua = Lingua.corrente_simbolo()
+        if lingua in UltimOra.ricordato:
+            self.mostra(UltimOra.ricordato[lingua])
+
+    def controlla(self) -> None:
+        """Chiede al sito, in un thread."""
+        if self._in_corso:
+            return
+        self._in_corso = True
+
+        from Utility import Lingua, Rete
+        from Utility.Extensions.Ext_DispatchQueue import background
+
+        lingua = Lingua.corrente_simbolo()
+        esito: dict = {}
+
+        def lavoro() -> None:
+            try:
+                esito["voce"] = UltimOra.leggi(lingua)
+            except Exception:  # noqa: BLE001
+                # Senza internet la fascia sparisce; un intoppo del server
+                # con la rete che c'e' lascia quello che si vedeva.
+                if not Rete.controlla():
+                    esito["voce"] = {}
+
+        background(lavoro, completion=lambda: self._arrivata(esito))
+
+    def _arrivata(self, esito: dict) -> None:
+        from PyQt6 import sip
+
+        if sip.isdeleted(self):
+            return
+        self._in_corso = False
+        if "voce" in esito:
+            self.mostra(esito["voce"])
 
 
 class _ArgomentoPrincipale(QWidget):
@@ -2102,6 +2216,8 @@ class _NotizieInHome(QWidget):
 class HomeView(QWidget):
     """La schermata iniziale."""
 
+    #: La fascia «ULTIM’ORA» e' stata premuta: (la voce di `UltimOra`)
+    ultimOraAperta = Signal(object)
     messaggio = Signal(str)
     navigate = Signal(object)
     goBack = Signal()
@@ -2213,6 +2329,11 @@ class HomeView(QWidget):
         disposizione.setContentsMargins(18, 16, 18, 16)
         disposizione.setSpacing(0)
         disposizione.setAlignment(Qt.AlignmentFlag.AlignTop)
+
+        # L'«ULTIM’ORA» del sito, quando c'e': sopra tutto il resto.
+        self._ultimora = _UltimOra(pagina)
+        self._ultimora.aperta.connect(self.ultimOraAperta.emit)
+        disposizione.addWidget(self._ultimora)
 
         disposizione.addWidget(self._testo_del_giorno())
         disposizione.addSpacing(18)
@@ -2617,6 +2738,8 @@ class HomeView(QWidget):
         super().showEvent(evento)
         self.cerca_notizie()
         self._cerca_argomento()
+        self._ultimora.riprendi()
+        self._ultimora.controlla()
 
     def _titolo_notizia(self, indirizzo: str) -> str:
         """Il titolo della notizia con quell'indirizzo.

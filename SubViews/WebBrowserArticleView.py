@@ -113,6 +113,8 @@ class WebBrowserArticleView(QObject):
     Un segnale attraversa quella distanza; un valore di ritorno no.
     """
 
+    #: Il segno di un segnalibro e' stato premuto: (il suo numero)
+    appuntoRichiesto = Signal(int)
     #: La pagina ha colorato qualcosa: (paragrafo, inizio, fine, colore)
     highlightRequested = Signal(int, int, int, int)
     #: La pagina ha chiesto di mostrare una figura a schermo intero
@@ -647,7 +649,10 @@ class WebBrowserArticleView(QObject):
     def _messaggio(self, messaggio: dict) -> None:
         modo = messaggio.get("mode")
 
-        if modo == 0:
+        if modo == 20:
+            self.appuntoRichiesto.emit(int(messaggio.get("id", 0) or 0))
+
+        elif modo == 0:
             print("addHighlight({}, {}, {});".format(
                 messaggio["paragraph"], messaggio["startIndex"], messaggio["endIndex"]))
             self.highlightRequested.emit(messaggio["paragraph"],

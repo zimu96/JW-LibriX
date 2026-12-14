@@ -669,6 +669,10 @@ class NotiziaView(QWidget):
         self.pannello = PannelloRiferimenti(self)
         self.pannello.rete_forzata = True      # si legge online: il sito si usa sempre
         self.pannello.chiuso.connect(self._chiudi_riquadro)
+        self.pannello.appuntoCambiato.connect(self.segniCambiati.emit)
+        from Utility.UserData.SegniDocumento import js_vai
+        self.pannello.segnalibroTolto.connect(self._segnalibro_tolto)
+        self.pannello.vaiAlSegno.connect(lambda segno: self.web.run(js_vai(segno)))
         self.pannello.aperturaRichiesta.connect(self.riferimentoDaAprire.emit)
         self.pannello.scaricaRichiesta.connect(self.scaricaCitataRichiesta.emit)
         self.splitter = QSplitter(Qt.Orientation.Horizontal, self)
@@ -850,6 +854,12 @@ class NotiziaView(QWidget):
         """Apre l'indirizzo."""
         self.web.setUrl(QUrl(self.url))
         self._aggancia_filtro_tastiera()
+
+    def mostra_dati(self, dati: dict) -> None:
+        """Un articolo gia' in mano (l'«ULTIM’ORA»): stesso stile, senza il sito."""
+        import json
+
+        self._mostra_articolo(json.dumps(dati))
 
     def _aggancia_filtro_tastiera(self) -> None:
         """Mette il filtro anche sul widget interno di Chromium.
@@ -1414,14 +1424,17 @@ class NotiziaView(QWidget):
     def _segni_cambiati(self) -> None:
         self.segniCambiati.emit()
 
-    def _aggiungi_segnalibro(self, paragrafo: int, testo: str, colore: int) -> None:
+    def _aggiungi_segnalibro(self, paragrafo: int, testo: str, colore: int,
+                             sottolineando: bool = False) -> None:
+        from Utility.UserData.AppuntiSegnalibri import titolo_con
         from Utility.UserData.BookmarkManager import BookmarkManager
         if paragrafo <= 0:
             self.messaggio.emit("Segnalibro non aggiunto: non riesco a capire il punto.")
             return
         if not BookmarkManager.add_bookmark(
                 pub=self.pub_segni, document_id=self.docid_segni, identifier=paragrafo,
-                title=self._titolo_documento(), snippet=testo, color=colore):
+                title=titolo_con(self._titolo_documento(), testo if sottolineando else ""),
+                snippet=testo, color=colore):
             self.messaggio.emit("Segnalibro non salvato ⚠️")
             return
         self.ripristina_segni()
@@ -1430,7 +1443,7 @@ class NotiziaView(QWidget):
 
     def _segnalibro_da_selezione(self, colore: int) -> None:
         self._aggiungi_segnalibro(int(self._selezione.get("paragrafo", 0) or 0),
-                                  str(self._selezione.get("testo", "")), colore)
+                                  str(self._selezione.get("testo", "")), colore, True)
 
     def _segnalibro_dalla_posizione(self, colore: int) -> None:
         def salva(dati) -> None:
@@ -1505,10 +1518,31 @@ class NotiziaView(QWidget):
         self.ripristina_segni()
         self._segni_cambiati()
         self.messaggio.emit("Colore del segnalibro cambiato")
+        aperto = self.pannello.appunto.segno
+        if aperto is not None and aperto.ID == segno.ID:
+            self._apri_appunto(segno.ID)
 
     def _rimuovi_segnalibro(self, segno) -> None:
+        from SubViews.AppuntoSegnalibro import togli_segnalibro
+        togli_segnalibro(self.window(), segno, lambda: self._segnalibro_tolto(segno.ID))
+
+    def _apri_appunto(self, numero: int) -> None:
+        """Il segno premuto nel testo: a destra si scrive il suo appunto."""
         from Utility.UserData.BookmarkManager import BookmarkManager
-        BookmarkManager.remove_bookmark(segno.ID)
+        for segno in BookmarkManager.get_bookmarks(self.pub_segni):
+            if segno.ID == numero:
+                self.pannello.mostra_appunto(segno)
+                self._riquadro(True)
+                return
+
+    def _segnalibro_tolto(self, numero: int = 0) -> None:
+        aperto = self.pannello.appunto.segno
+        if aperto is not None and aperto.ID == numero:
+            self.pannello.appunto.segno = None
+            self.pannello.appunto.hide()
+            self.pannello.puntini.hide()
+            self.pannello.web.show()
+            self._chiudi_riquadro()
         self.ripristina_segni()
         self._segni_cambiati()
         self.messaggio.emit("Segnalibro rimosso")
@@ -1650,6 +1684,9 @@ class NotiziaView(QWidget):
             return
         if mode == 3 and self._segni_attivi():
             self._mostra_menu_selezione(messaggio)
+            return
+        if mode == 20 and self._segni_attivi():
+            self._apri_appunto(int(messaggio.get("id", 0) or 0))
             return
         if mode == 99:
             href = messaggio.get("href", "")

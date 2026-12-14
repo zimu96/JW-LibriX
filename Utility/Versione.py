@@ -8,8 +8,8 @@ from __future__ import annotations
 import os
 
 #: La versione dell'app, come la vede l'utente («V1») e come numero.
-ETICHETTA_APP = "V1.1.2"
-VERSIONE_APP = "1.1.2"
+ETICHETTA_APP = "V1.1.3"
+VERSIONE_APP = "1.1.3"
 
 #: I repository su GitHub, nella forma «utente/nome».  Vuoto = non ancora creato.
 REPO_APP = "zimu96/JW-LibriX"

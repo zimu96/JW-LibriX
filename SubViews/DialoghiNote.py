@@ -13,6 +13,7 @@ from __future__ import annotations
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -22,11 +23,15 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QToolButton,
     QVBoxLayout,
 )
 
 from SubViews.PlaylistView import chiedi_testo
+from Utility import tema
 from Utility.UserData import TagManager
+from Utility.UserData.AppuntiSegnalibri import titolo_automatico
+from Utility.UserData.SegniDocumento import NOMI_COLORI, colore_hex
 
 
 def _senza_cornice(finestra) -> None:
@@ -34,43 +39,116 @@ def _senza_cornice(finestra) -> None:
 
 
 class DialogoNota(QDialog):
-    """Titolo e testo di una nota.  ``risultato`` = (titolo, testo) se si salva."""
+    """Titolo e testo di una nota.  ``risultato`` = (titolo, testo) se si salva.
 
-    def __init__(self, padre, titolo: str = "", testo: str = "") -> None:
+    Con ``colore`` diverso da None si sceglie anche il colore (0 = nessuno), che
+    resta in ``self.colore``.  ``tinta`` e' un colore fisso per la testata (quello
+    del segnalibro).
+    """
+
+    def __init__(self, padre, titolo: str = "", testo: str = "",
+                 senza_titolo: bool = False, colore: int | None = None,
+                 tinta: int = 0) -> None:
         super().__init__(padre)
         _senza_cornice(self)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.risultato: tuple[str, str] | None = None
-        colonna = QVBoxLayout(self)
-        colonna.setContentsMargins(20, 16, 20, 16)
-        colonna.setSpacing(8)
-        intestazione = QLabel("Modifica la nota" if (titolo or testo) else "Nuova nota", self)
-        intestazione.setStyleSheet("font-weight: 600;")
-        colonna.addWidget(intestazione)
-        self.titolo = QLineEdit(titolo, self)
-        self.titolo.setPlaceholderText("Titolo")
-        colonna.addWidget(self.titolo)
-        self.testo = QPlainTextEdit(testo, self)
-        self.testo.setPlaceholderText("Scrivi la nota…")
-        self.testo.setMinimumHeight(160)
-        colonna.addWidget(self.testo)
+        self.colore = colore or 0
+        self._tinta = tinta
+        c = tema.colori(tema.tema_attivo())
+
+        esterno = QVBoxLayout(self)
+        esterno.setContentsMargins(0, 0, 0, 0)
+        scheda = QFrame(self)
+        scheda.setObjectName("foglio")
+        esterno.addWidget(scheda)
+        scheda.setStyleSheet(
+            f"#foglio {{ background: {c['pannello']}; border: 1px solid {c['bordo']};"
+            " border-radius: 14px; }"
+            f" QLineEdit, QPlainTextEdit {{ background: {c['sfondo']}; color: {c['testo']};"
+            f" border: 1px solid {c['bordo']}; border-radius: 8px; padding: 8px; }}"
+            f" QLineEdit:focus, QPlainTextEdit:focus {{ border: 1px solid {tema.ACCENTO}; }}"
+            " #annulla, #salva { border: none; border-radius: 17px; padding: 8px 22px;"
+            " font-weight: 700; }"
+            f" #annulla {{ background: transparent; color: {c['testo']}; }}"
+            f" #salva {{ background: {tema.ACCENTO}; color: #ffffff; }}")
+
+        colonna = QVBoxLayout(scheda)
+        colonna.setContentsMargins(0, 0, 0, 16)
+        colonna.setSpacing(10)
+        self.testata = QLabel("Modifica l'appunto" if (titolo or testo)
+                              else "Nuovo appunto", scheda)
+        colonna.addWidget(self.testata)
+        corpo = QVBoxLayout()
+        corpo.setContentsMargins(18, 4, 18, 0)
+        corpo.setSpacing(10)
+        colonna.addLayout(corpo)
+        self.titolo = QLineEdit(titolo, scheda)
+        self.titolo.setPlaceholderText("Titolo (se vuoto lo prende dal testo)")
+        corpo.addWidget(self.titolo)
+        self.titolo.setVisible(not senza_titolo)
+        self.testo = QPlainTextEdit(testo, scheda)
+        self.testo.setPlaceholderText("Scrivi l'appunto…")
+        self.testo.setMinimumHeight(180)
+        corpo.addWidget(self.testo)
+
+        self._pallini: list[QToolButton] = []
+        if colore is not None:
+            fila = QHBoxLayout()
+            fila.setSpacing(8)
+            fila.addWidget(QLabel("Colore", scheda))
+            for indice, nome in enumerate(("Nessun colore",) + NOMI_COLORI):
+                pallino = QToolButton(scheda)
+                pallino.setFixedSize(26, 26)
+                pallino.setToolTip(nome)
+                pallino.setCursor(Qt.CursorShape.PointingHandCursor)
+                pallino.clicked.connect(lambda _=False, i=indice: self._scegli(i))
+                self._pallini.append(pallino)
+                fila.addWidget(pallino)
+            fila.addStretch(1)
+            corpo.addLayout(fila)
+
         riga = QHBoxLayout()
         riga.addStretch(1)
-        annulla = QPushButton("Annulla", self)
-        salva = QPushButton("Salva", self)
+        annulla = QPushButton("Annulla", scheda)
+        annulla.setObjectName("annulla")
+        salva = QPushButton("Salva", scheda)
+        salva.setObjectName("salva")
         salva.setDefault(True)
-        riga.addWidget(annulla)
-        riga.addWidget(salva)
-        colonna.addLayout(riga)
+        for bottone in (annulla, salva):
+            bottone.setCursor(Qt.CursorShape.PointingHandCursor)
+            riga.addWidget(bottone)
+        corpo.addLayout(riga)
         annulla.clicked.connect(self.reject)
         salva.clicked.connect(self._salva)
-        self.setMinimumWidth(420)
+        self.setMinimumWidth(460)
+        self._scegli(self.colore)
+        self.testo.setFocus()
+
+    def _scegli(self, indice: int) -> None:
+        """Segna il pallino scelto e tinge la testata."""
+        self.colore = indice
+        c = tema.colori(tema.tema_attivo())
+        for i, pallino in enumerate(self._pallini):
+            pieno = colore_hex(i) if i else "transparent"
+            bordo = f"3px solid {c['testo']}" if i == indice else f"1px solid {c['bordo']}"
+            pallino.setStyleSheet(
+                f"QToolButton {{ background: {pieno}; border: {bordo};"
+                " border-radius: 13px; }")
+        scelto = indice or self._tinta
+        fondo = colore_hex(scelto) if scelto else tema.ACCENTO
+        scritta = "#1f1f1f" if scelto else "#ffffff"
+        self.testata.setStyleSheet(
+            f"background: {fondo}; color: {scritta}; font-size: 15px; font-weight: 700;"
+            " padding: 13px 18px; border-top-left-radius: 13px;"
+            " border-top-right-radius: 13px;")
 
     def _salva(self) -> None:
         titolo, testo = self.titolo.text().strip(), self.testo.toPlainText().strip()
         if not titolo and not testo:
             self.reject()
             return
-        self.risultato = (titolo or testo.splitlines()[0][:60], testo)
+        self.risultato = (titolo or titolo_automatico(testo), testo)
         self.accept()
 
 

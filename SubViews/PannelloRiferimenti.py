@@ -38,10 +38,12 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from SubViews.AppuntoSegnalibro import AppuntoSegnalibro, togli_segnalibro
 from SubViews.Conferma import ConfermaApp
 from Utility import Aggiornamenti, RiferimentiWol, tema
 from Utility.Extensions.Ext_DispatchQueue import background
 from Utility.Stuff import icon
+from Utility.UserData.SegniDocumento import colore_hex
 from WebBrowserView import Bridge, WebEnginePage
 
 LATO_LOGO = 32
@@ -93,6 +95,12 @@ class PannelloRiferimenti(QWidget):
     azioneRichiesta = Signal(str)
     #: Il tasto «Scarica» dell'avviso «non scaricata»: (sigla, lingua)
     scaricaRichiesta = Signal(str, str)
+
+    #: L'appunto di un segnalibro e' cambiato / il segnalibro e' stato tolto
+    appuntoCambiato = Signal()
+    segnalibroTolto = Signal()
+    #: Si vuole tornare al punto del segnalibro aperto
+    vaiAlSegno = Signal(object)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -155,6 +163,12 @@ class PannelloRiferimenti(QWidget):
         self.logo.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         riga.addWidget(self.area_titolo, 1)
 
+        # I tre puntini dell'appunto di un segnalibro.
+        self.puntini = self._pulsante("ellipsis.circle", "Altro")
+        self.puntini.clicked.connect(self._menu_appunto)
+        self.puntini.hide()
+        riga.addWidget(self.puntini)
+
         self.chiudi = self._pulsante("xmark", "Chiudi")
         self.chiudi.clicked.connect(self.chiuso.emit)
         riga.addWidget(self.chiudi)
@@ -206,7 +220,12 @@ class PannelloRiferimenti(QWidget):
         colonna.setSpacing(0)
         colonna.addWidget(self.barra)
         colonna.addWidget(self.avviso)
+        self.appunto = AppuntoSegnalibro(self)
+        self.appunto.cambiato.connect(self.appuntoCambiato.emit)
+        self.appunto.vaiRichiesto.connect(self.vaiAlSegno.emit)
+        self.appunto.hide()
         colonna.addWidget(self.web, 1)
+        colonna.addWidget(self.appunto, 1)
         self._aggiorna_barra()
 
     def _pulsante(self, simbolo: str, aiuto: str) -> QToolButton:
@@ -252,6 +271,78 @@ class PannelloRiferimenti(QWidget):
         self._mostra_pagina(RiferimentiWol.pagina_messaggio(
             "Carico…", *self._colori()))
         background(leggi, completion=pronto)
+
+    # ------------------------------------------------------------------
+    # L'APPUNTO DI UN SEGNALIBRO
+    # ------------------------------------------------------------------
+
+    def mostra_appunto(self, segno) -> None:
+        self.svuota()
+        self.appunto.apri(segno)
+        self.avviso.hide()
+        self.area_titolo.setEnabled(True)
+        self.area_titolo.setToolTip("Vai al segnalibro")
+        self.titolo.setText("Appunto")
+        self.sottotitolo.setText("Vai al segnalibro ›")
+        self.logo.clear()
+        self.indietro.hide()
+        self.avanti.hide()
+        self._tinta_barra(colore_hex(segno.color))
+        self.web.hide()
+        self.appunto.show()
+        self.puntini.show()
+        self.appunto.testo.setFocus()
+
+    def lascia_appunto(self) -> None:
+        """Salva e rimette il riquadro com'era, per i riferimenti."""
+        if self.appunto.segno is None:
+            return
+        self.appunto.lascia()
+        self.appunto.hide()
+        self.puntini.hide()
+        self.area_titolo.setToolTip("Apri la pubblicazione")
+        self.web.show()
+        self.indietro.show()
+        self.avanti.show()
+        self._tinta_barra("")
+
+    def _tinta_barra(self, colore: str) -> None:
+        """La barra prende il colore del segnalibro; "" la rimette viola."""
+        if not hasattr(self, "_stile_barra"):
+            self._stile_barra = self.barra.styleSheet()
+        scritta = "#141414" if colore else "#ffffff"
+        self.barra.setStyleSheet(self._stile_barra + (
+            f" #barraPannello {{ background-color: {colore}; }}"
+            f" #barraPannello QLabel {{ color: {scritta}; }}" if colore else ""))
+        self.sottotitolo.setStyleSheet("font-size: 11px; color: %s;" % (
+            "#141414" if colore else "rgba(255,255,255,200)"))
+        self.puntini.setIcon(icon("ellipsis.circle", scritta, 24))
+        self.chiudi.setIcon(icon("xmark", scritta, 24))
+
+    def _menu_appunto(self) -> None:
+        from PyQt6.QtWidgets import QMenu
+
+        menu = QMenu(self)
+        menu.addAction("Copia l'appunto").triggered.connect(lambda _=False: self.appunto.copia())
+        menu.addSeparator()
+        menu.addAction("Elimina solo l'appunto").triggered.connect(
+            lambda _=False: self.appunto.elimina_appunto())
+        menu.addAction("Elimina segnalibro e appunto").triggered.connect(
+            lambda _=False: self._elimina_entrambi())
+        menu.exec(self.puntini.mapToGlobal(self.puntini.rect().bottomLeft()))
+
+    def _elimina_entrambi(self) -> None:
+        segno = self.appunto.segno
+        if segno is None:
+            return
+        self.appunto.salva()
+
+        def dopo() -> None:
+            self.lascia_appunto()
+            self.segnalibroTolto.emit()
+            self.chiuso.emit()
+
+        togli_segnalibro(self.window(), segno, dopo)
 
     def torna_indietro(self) -> None:
         if len(self._storia) > 1:
@@ -333,6 +424,7 @@ class PannelloRiferimenti(QWidget):
 
     def svuota(self) -> None:
         """Dimentica tutto: serve quando la pagina di sinistra cambia."""
+        self.lascia_appunto()
         self._richiesta += 1
         self._storia.clear()
         self._avanti.clear()
@@ -411,6 +503,9 @@ class PannelloRiferimenti(QWidget):
             self._aggiorna_avviso(self._storia[-1][1] if self._storia else None)
 
     def _apri_intera(self) -> None:
+        if self.appunto.segno is not None:
+            self.vaiAlSegno.emit(self.appunto.segno)
+            return
         riferimento = self._storia[-1][1] if self._storia else None
         if riferimento is None or not riferimento.voci:
             return
@@ -428,6 +523,7 @@ class PannelloRiferimenti(QWidget):
         return tema.colori(chiaro), tema.nome_css(chiaro)
 
     def _mostra_pagina(self, html: str) -> None:
+        self.lascia_appunto()
         self.pagina.setBackgroundColor(QColor(self._colori()[0]["sfondo"]))
         self.web.setHtml(html, QUrl(RiferimentiWol.BASE + "/"))
 

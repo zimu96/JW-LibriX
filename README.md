@@ -8,7 +8,7 @@ l'app originale e in più alcune cose che l'originale non ha.
 > da jw.org. I contenuti (Bibbia, pubblicazioni, video, audio) vengono
 > scaricati dai server pubblici di jw.org e wol.jw.org, e restano loro.
 
-Versione **1.1.2** (l'ultima: si scarica dalla pagina delle
+Versione **1.1.3** (l'ultima: si scarica dalla pagina delle
 [versioni](https://github.com/zimu96/JW-LibriX/releases/latest)).
 
 ## Com'è
@@ -38,6 +38,21 @@ Tutto quello che ti aspetti da JW Library:
 - **Scaricati**: cosa c'è sul disco, con il menu per eliminarlo.
 - **Player** video e audio, mini player, e uscita su uno o più monitor esterni.
 - Tema chiaro e scuro, molte lingue, modalità offline.
+
+## Novità della 1.1.3
+
+### Piccole aggiunte
+- **ULTIM’ORA**: quando jw.org mette in cima al sito una notizia importante, compare
+  anche in cima alla Home, sopra il testo del giorno; un clic la apre dentro l'app.
+  Sparisce quando la toglie il sito. Serve internet.
+- **Appunti sui segnalibri**: un clic sul segnalibro nel testo apre il pannello di
+  destra, dove scrivere un appunto (si salva da solo, nel colore del segnalibro), sia
+  con le pubblicazioni scaricate sia online. Da lì si torna al paragrafo, si copia,
+  si elimina solo l'appunto oppure anche il segnalibro.
+- Un segnalibro messo selezionando delle parole le porta nel titolo.
+- **Ricerche**: i segnalibri mostrano il loro appunto; il tasto «+ Aggiungi appunto»
+  crea appunti liberi. Senza titolo, lo prende dal testo. Per ognuno si sceglie il
+  colore, e con i tre puntini si modifica, copia, colora, etichetta o elimina.
 
 ## Novità della 1.1.2: bugfix e piccole aggiunte
 
@@ -162,7 +177,7 @@ Linux a 64 bit. Si scarica dalla pagina delle
 [versioni](https://github.com/zimu96/JW-LibriX/releases).
 
 Il nome del file contiene il numero della versione (oggi
-`JW-LibriX-V1.1.2-x86_64.AppImage`); nei comandi qui sotto l'asterisco va bene
+`JW-LibriX-V1.1.3-x86_64.AppImage`); nei comandi qui sotto l'asterisco va bene
 per qualunque versione.
 
 **1. Mettila in una cartella fissa.** Consigliata, valida su ogni distro:

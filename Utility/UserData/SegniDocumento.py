@@ -28,6 +28,16 @@ def colore_hex(indice: int) -> str:
 NOMI_COLORI = ("Giallo", "Verde", "Blu", "Rosa", "Arancione", "Viola")
 
 
+def colore_scritta(indice: int) -> str:
+    """Il colore del segnalibro per scriverci: nel tema chiaro si scurisce."""
+    from PyQt6.QtGui import QColor
+    from Utility import tema
+    colore = QColor(colore_hex(indice))
+    if QColor(tema.colori(tema.tema_attivo())["sfondo"]).lightness() > 128:
+        colore = colore.darker(220)
+    return colore.name()
+
+
 def icona_colore(indice: int):
     """Un pallino pieno del colore numero ``indice`` (per i menu)."""
     from PyQt6.QtCore import Qt
@@ -94,6 +104,15 @@ def colore_ultimo(pub, document_id: int) -> str:
     return colore_hex(segni[0].color) if segni else ""
 
 
+def js_vai(segno) -> str:
+    """Il JavaScript che riporta la pagina al paragrafo (o versetto) del segnalibro."""
+    numero = int(segno.identifier)
+    return ("(function(){var n=document.querySelector('[data-pid=\\'%d\\']');"
+            "if(!n){var v=document.querySelectorAll(\"span[id^='v']\");"
+            "for(var i=0;i<v.length;i++){if(Number(v[i].id.split('-')[2])===%d){n=v[i];break;}}}"
+            "if(n){n.scrollIntoView({block:'center'});}})();" % (numero, numero))
+
+
 # IL SEGNO NELLA PAGINA
 # ---------------------
 # Un piccolo segnalibro (la sagoma con la coda a V) all'inizio del paragrafo.
@@ -115,15 +134,25 @@ window.__jwlSegnaSegnalibri = function (elenco, isBible) {
     } else {
       nodo = document.querySelector('[data-pid="' + segno.id + '"]');
     }
-    if (!nodo || nodo.querySelector('.jwl-segno')) { continue; }
+    if (!nodo) { continue; }
     var m = document.createElement('span');
     m.className = 'jwl-segno';
-    m.title = 'Segnalibro';
+    m.title = 'Segnalibro: clic per l\\'appunto';
+    (function (quale) {
+      ['mousedown', 'mouseup'].forEach(function (tipo) {
+        m.addEventListener(tipo, function (e) { e.preventDefault(); e.stopPropagation(); });
+      });
+      m.addEventListener('click', function (e) {
+        e.preventDefault(); e.stopPropagation();
+        window.webkit.messageHandlers.toggleMessageHandler.postMessage(
+          {mode: 20, id: quale});
+      });
+    })(segno.segnalibro);
     m.setAttribute('contenteditable', 'false');
     m.style.cssText = 'display:inline-block;width:0.72em;height:1.05em;margin-right:0.4em;'
       + 'vertical-align:-0.15em;background:' + segno.colore + ';'
       + 'clip-path:polygon(0 0,100% 0,100% 100%,50% 74%,0 100%);'
-      + '-webkit-user-select:none;user-select:none;pointer-events:none;';
+      + '-webkit-user-select:none;user-select:none;cursor:pointer;';
     nodo.insertBefore(m, nodo.firstChild);
   }
 };
@@ -135,11 +164,13 @@ def js_segna(pub, document_id: int) -> str:
     elenco = []
     visti = set()
     for s in segnalibri_del_documento(pub, document_id):
-        if s.identifier <= 0 or s.identifier in visti:
+        # Un segno per paragrafo, piu' uno per ogni sottolineatura diversa.
+        chiave = (s.identifier, s.sottolineato)
+        if s.identifier <= 0 or chiave in visti:
             continue
-        visti.add(s.identifier)
-        elenco.append({"id": int(s.identifier), "colore": colore_hex(s.color)})
-        # Il primo per paragrafo e' il piu' recente: e' quel colore che si vede.
+        visti.add(chiave)
+        elenco.append({"id": int(s.identifier), "colore": colore_hex(s.color),
+                       "segnalibro": int(s.ID)})
     bibbia = "true" if getattr(pub, "isBible", False) else "false"
     return (_FUNZIONE_JS + "\nwindow.__jwlSegnaSegnalibri("
             + json.dumps(elenco) + ", " + bibbia + ");")

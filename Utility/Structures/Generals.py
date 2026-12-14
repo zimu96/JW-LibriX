@@ -106,6 +106,8 @@ class SavedItem:
     startToken: int = -1
     endToken: int = -1
     sottotitolo: str = ""
+    #: Di un segnalibro: le parole sottolineate sullo stesso punto, o "".
+    sottolineato: str = ""
     scaricato: bool = True
     risolto: bool = False
 

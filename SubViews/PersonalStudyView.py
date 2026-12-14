@@ -36,24 +36,32 @@ from __future__ import annotations
 
 from html import escape
 
-from PyQt6.QtCore import Qt, pyqtSignal as Signal
+from PyQt6.QtCore import QEvent, Qt, pyqtSignal as Signal
 from PyQt6.QtWidgets import (
+    QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
     QScrollArea,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from Utility.Structures.Generals import SavedItem
+from Utility import tema
 from Utility.Stuff import control_background_color, highlight_color
 from Utility.UserData.BookmarkManager import BookmarkManager
 from Utility.UserData.HighlightManager import HighlightManager
 from Utility.UserData import TestoSegni
+from Utility.UserData import AppuntiSegnalibri
+from Utility.UserData import ColoriAppunti
 from Utility.UserData.NoteManager import NoteManager
+from Utility.UserData.SegniDocumento import colore_scritta
 from Utility.UserData import TagManager
+from SubViews.AppuntoSegnalibro import togli_segnalibro
+from SubViews.Conferma import ConfermaApp
 from SubViews.DialoghiNote import DialogoEtichette, DialogoNota, menu_etichette_nota
 
 # L'altezza fissa di ogni appunto nella griglia, come nell'originale
@@ -79,6 +87,33 @@ def _data(testo: str) -> tuple[str, str]:
     except ValueError:
         return "", ""
     return str(d.year), f"{d.day} {MESI[d.month - 1]} {d.year}"
+
+
+class _TrePuntini(QToolButton):
+    """I tre puntini nell'angolo in alto a destra di una card.
+
+    Si mettono rispetto al bordo della card e non al suo spazio interno, cosi'
+    stanno in linea su tutte anche se lo spazio per il testo e' diverso.
+    """
+
+    def __init__(self, scheda: QLabel, azione) -> None:
+        super().__init__(scheda)
+        self.setText("\u22ee")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setStyleSheet("QToolButton { background: transparent; border: none;"
+                           " padding: 0; font-size: 20px; font-weight: 700; }")
+        self.setFixedSize(26, 26)
+        self.clicked.connect(lambda _=False: azione())
+        scheda.installEventFilter(self)
+        self._metti(scheda)
+
+    def _metti(self, scheda) -> None:
+        self.move(scheda.width() - self.width() - 14, 14)
+
+    def eventFilter(self, scheda, evento) -> bool:  # noqa: N802 - nome di Qt
+        if evento.type() == QEvent.Type.Resize:
+            self._metti(scheda)
+        return False
 
 
 class PersonalStudyView(QWidget):
@@ -107,7 +142,7 @@ class PersonalStudyView(QWidget):
         self.pulsante_playlist.setCursor(Qt.CursorShape.PointingHandCursor)
         self.pulsante_playlist.clicked.connect(lambda _=False: self.playlistRichieste.emit())
         barra.addWidget(self.pulsante_playlist)
-        nuova_nota = QPushButton("Nuova nota", self)
+        nuova_nota = QPushButton("+ Aggiungi appunto", self)
         nuova_nota.setCursor(Qt.CursorShape.PointingHandCursor)
         nuova_nota.clicked.connect(lambda _=False: self._nuova_nota())
         barra.addWidget(nuova_nota)
@@ -128,33 +163,70 @@ class PersonalStudyView(QWidget):
         self.velo.setVisible(False)
         self.velo_layout = QHBoxLayout(self.velo)
         self.velo_layout.setContentsMargins(30, 30, 30, 30)
-        self.contenuto_rosso = QWidget(self.velo)
-        self.contenuto_rosso.setStyleSheet(
-            f"background-color: {control_background_color(self).name()};"
-            f" border-radius: 15px;"
-        )
-        rosso_layout = QVBoxLayout(self.contenuto_rosso)
-        rosso_layout.setContentsMargins(30, 30, 30, 30)
-        self.titolo_nota = QLabel("", self.contenuto_rosso)
-        self.testo_nota = QLabel("", self.contenuto_rosso)
-        for etichetta in (self.titolo_nota, self.testo_nota):
+        c = tema.colori(tema.tema_attivo())
+        self.foglio = QFrame(self.velo)
+        self.foglio.setObjectName("foglio")
+        self.foglio.setMaximumWidth(680)
+        # Un clic sul foglio non deve chiudere: chiude solo il velo attorno.
+        self.foglio.mousePressEvent = lambda evento: evento.accept()
+        interno = QVBoxLayout(self.foglio)
+        interno.setContentsMargins(0, 0, 0, 0)
+        interno.setSpacing(0)
+
+        self.testata_nota = QFrame(self.foglio)
+        self.testata_nota.setObjectName("testataNota")
+        alto = QHBoxLayout(self.testata_nota)
+        alto.setContentsMargins(22, 12, 12, 12)
+        parole = QVBoxLayout()
+        parole.setSpacing(2)
+        self.titolo_nota = QLabel("", self.testata_nota)
+        self.data_nota = QLabel("", self.testata_nota)
+        for etichetta in (self.titolo_nota, self.data_nota):
             etichetta.setWordWrap(True)
-            etichetta.setAlignment(Qt.AlignmentFlag.AlignTop)
-            rosso_layout.addWidget(etichetta)
-        azioni = QHBoxLayout()
-        self.pulsante_testo = QPushButton("Vai al testo", self.contenuto_rosso)
+            parole.addWidget(etichetta)
+        alto.addLayout(parole, 1)
+        self.puntini_nota = QToolButton(self.testata_nota)
+        self.puntini_nota.setText("\u22ee")
+        self.puntini_nota.setToolTip("Modifica, copia, colore, etichette, elimina")
+        self.puntini_nota.clicked.connect(
+            lambda _=False: self._nota_aperta and self._menu_nota(self._nota_aperta))
+        chiudi = QToolButton(self.testata_nota)
+        chiudi.setText("\u2715")
+        chiudi.clicked.connect(lambda _=False: self._chiudi(None))
+        for bottone in (self.puntini_nota, chiudi):
+            bottone.setFixedSize(34, 34)
+            bottone.setCursor(Qt.CursorShape.PointingHandCursor)
+            alto.addWidget(bottone, 0, Qt.AlignmentFlag.AlignTop)
+        interno.addWidget(self.testata_nota)
+
+        scorri = QScrollArea(self.foglio)
+        scorri.setWidgetResizable(True)
+        scorri.setFrameShape(QFrame.Shape.NoFrame)
+        scorri.setStyleSheet("background: transparent;")
+        self.testo_nota = QLabel("")
+        self.testo_nota.setWordWrap(True)
+        self.testo_nota.setTextFormat(Qt.TextFormat.PlainText)
+        self.testo_nota.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.testo_nota.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        self.testo_nota.setContentsMargins(22, 16, 22, 16)
+        self.testo_nota.setStyleSheet(f"color: {c['testo']}; font-size: 15px;")
+        scorri.setWidget(self.testo_nota)
+        interno.addWidget(scorri, 1)
+
+        basso = QHBoxLayout()
+        basso.setContentsMargins(22, 0, 22, 16)
+        basso.addStretch(1)
+        self.pulsante_testo = QPushButton("Vai al testo \u203a", self.foglio)
+        self.pulsante_testo.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pulsante_testo.setStyleSheet(
+            f"background: {tema.ACCENTO}; color: #ffffff; border: none;"
+            " border-radius: 17px; padding: 8px 22px; font-weight: 700;")
         self.pulsante_testo.clicked.connect(lambda _=False: self._vai_al_testo())
-        azioni.addWidget(self.pulsante_testo)
-        for testo, azione in (("Modifica", self._modifica_nota),
-                              ("Etichette…", self._etichette_della_nota),
-                              ("Elimina", self._elimina_nota)):
-            pulsante = QPushButton(testo, self.contenuto_rosso)
-            pulsante.clicked.connect(lambda _=False, a=azione: a())
-            azioni.addWidget(pulsante)
-        azioni.addStretch(1)
-        rosso_layout.addLayout(azioni)
-        rosso_layout.addStretch(1)
-        self.velo_layout.addWidget(self.contenuto_rosso)
+        basso.addWidget(self.pulsante_testo)
+        interno.addLayout(basso)
+        self.velo_layout.addStretch(1)
+        self.velo_layout.addWidget(self.foglio, 8)
+        self.velo_layout.addStretch(1)
         self.velo.mousePressEvent = self._chiudi
 
         self.aggiorna()
@@ -187,7 +259,11 @@ class PersonalStudyView(QWidget):
         chiudere e riaprire il programma.
         """
         posizione = self.scorribile.verticalScrollBar().value()
-        self.notes = NoteManager.get_notes()
+        # Gli appunti dei segnalibri stanno sulla card del segnalibro, e non
+        # una seconda volta fra gli appunti.
+        self._dei_segnalibri = AppuntiSegnalibri.tutti()
+        sui_segnalibri = {a["id"] for a in self._dei_segnalibri.values()}
+        self.notes = [n for n in NoteManager.get_notes() if n.ID not in sui_segnalibri]
         sottolineature = HighlightManager.get_all_highlights()
         segnalibri = BookmarkManager.get_bookmarks()
 
@@ -288,7 +364,17 @@ class PersonalStudyView(QWidget):
         avviso = ("" if elemento.scaricato else
                   "<br><span style='font-size:11px; color:#a77bd0'>"
                   "\u2601 Non scaricata \u2014 premi per scaricarla</span>")
-        scheda.setText(f"<b>{escape(elemento.title)}</b>{sotto}<br>{testo}{avviso}")
+        appunto = (self._dei_segnalibri.get(elemento.ID)
+                   if elemento.kind == "segnalibro" else None)
+        scritto = ""
+        if appunto:
+            breve = " ".join(appunto["testo"].split())
+            breve = breve[:140] + "…" if len(breve) > 140 else breve
+            scritto = (f"<span style='color:{colore_scritta(elemento.color)}'>"
+                       f"\U0001F4DD <b>{escape(breve)}</b></span><br>")
+            # Con l'appunto la card cresce, cosi' si legge tutto.
+            scheda.setFixedHeight(ALTEZZA_SEGNO + 60)
+        scheda.setText(f"<b>{escape(elemento.title)}</b>{sotto}<br>{scritto}{testo}{avviso}")
         scheda.setCursor(Qt.CursorShape.PointingHandCursor)
 
         def premuta(evento, segno=elemento) -> None:
@@ -301,7 +387,8 @@ class PersonalStudyView(QWidget):
 
         scheda.mousePressEvent = premuta
         if elemento.kind == "segnalibro":
-            scheda.setToolTip("Tasto destro: cambia colore o togli il segnalibro")
+            scheda.setToolTip("Tasto destro o tre puntini: appunto, colore, togli")
+            _TrePuntini(scheda, lambda s=elemento: self._menu_segnalibro(s))
         return scheda
 
     def _menu_segnalibro(self, segno: SavedItem) -> None:
@@ -318,13 +405,40 @@ class PersonalStudyView(QWidget):
                 self.aggiorna()
 
         def togli() -> None:
-            BookmarkManager.remove_bookmark(segno.ID)
-            self.aggiorna()
+            togli_segnalibro(self.window(), segno, self.aggiorna)
+
+        appunto = AppuntiSegnalibri.di(segno.ID)
+        menu.addAction("Modifica l'appunto" if appunto else "Scrivi un appunto").triggered.connect(
+            lambda _=False: self._scrivi_sul_segnalibro(segno))
+        if appunto:
+            menu.addAction("Copia l'appunto").triggered.connect(
+                lambda _=False: self._copia(segno.sottolineato, appunto["testo"]))
+
+            def solo_appunto() -> None:
+                AppuntiSegnalibri.elimina(segno.ID)
+                self.aggiorna()
+
+            menu.addAction("Elimina solo l'appunto").triggered.connect(
+                lambda _=False: solo_appunto())
+        menu.addSeparator()
 
         riempi_menu_colori(cambia, ricolora, attuale=segno.color)
         menu.addSeparator()
-        menu.addAction("Togli il segnalibro").triggered.connect(lambda _=False: togli())
+        menu.addAction("Elimina segnalibro e appunto" if appunto else "Togli il segnalibro"
+                       ).triggered.connect(lambda _=False: togli())
         menu.exec(QCursor.pos())
+
+    def _scrivi_sul_segnalibro(self, segno: SavedItem) -> None:
+        appunto = AppuntiSegnalibri.di(segno.ID) or {}
+        dialogo = DialogoNota(self, "", appunto.get("testo", ""), senza_titolo=True,
+                              tinta=segno.color)
+        if dialogo.exec() and dialogo.risultato:
+            AppuntiSegnalibri.salva(segno.ID, segno.sottolineato, dialogo.risultato[1])
+            self.aggiorna()
+
+    def _copia(self, titolo: str, testo: str) -> None:
+        from PyQt6.QtWidgets import QApplication
+        QApplication.clipboard().setText("\n".join(x for x in (titolo, testo) if x))
 
     def _gruppo_appunti(self, contenuto: QVBoxLayout, padre: QWidget) -> None:
         note = self.notes
@@ -341,6 +455,7 @@ class PersonalStudyView(QWidget):
             return
 
         sfondo = control_background_color(self)
+        colori = ColoriAppunti.tutti()
         griglia = None
         anno_corrente = None
         posizione = 0
@@ -374,12 +489,23 @@ class PersonalStudyView(QWidget):
             scheda.setWordWrap(True)
             scheda.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
             scheda.setFixedHeight(ALTEZZA_NOTA)
+            colore = colori.get(nota.ID, 0)
+            bordo = (f" border-left: 6px solid {highlight_color(colore).name()};"
+                     if colore else "")
             scheda.setStyleSheet(
                 f"background-color: {sfondo.name()};"
-                f" border-radius: 10px; padding: 10px;"
+                f" border-radius: 10px;{bordo} padding: 10px 34px 10px 10px;"
             )
             scheda.setCursor(Qt.CursorShape.PointingHandCursor)
-            scheda.mousePressEvent = lambda _e, n=nota: self._apri(n)
+
+            def premuta(evento, n=nota) -> None:
+                if evento.button() == Qt.MouseButton.RightButton:
+                    self._menu_nota(n)
+                else:
+                    self._apri(n)
+
+            scheda.mousePressEvent = premuta
+            _TrePuntini(scheda, lambda n=nota: self._menu_nota(n))
             griglia.addWidget(scheda, posizione // COLONNE, posizione % COLONNE)
             posizione += 1
         if griglia is not None:
@@ -402,7 +528,23 @@ class PersonalStudyView(QWidget):
         self._nota_aperta = nota
         self.pulsante_testo.setVisible(bool(nota.documentId or (nota.bookNumber and nota.chapterNumber)))
         _anno, data = _data(nota.date)
-        self.titolo_nota.setText(f"{nota.title}\n{data}" if data else nota.title)
+        c = tema.colori(tema.tema_attivo())
+        colore = ColoriAppunti.di(nota.ID)
+        fondo = highlight_color(colore).name() if colore else tema.ACCENTO
+        scritta = "#1f1f1f" if colore else "#ffffff"
+        self.foglio.setStyleSheet(
+            f"#foglio {{ background: {c['pannello']}; border: 1px solid {c['bordo']};"
+            " border-radius: 14px; }"
+            f" #testataNota {{ background: {fondo}; border-top-left-radius: 13px;"
+            " border-top-right-radius: 13px; }"
+            f" #testataNota QLabel {{ color: {scritta}; background: transparent; }}"
+            f" #testataNota QToolButton {{ color: {scritta}; background: transparent;"
+            " border: none; border-radius: 17px; padding: 0; font-size: 19px; }"
+            " #testataNota QToolButton:hover { background: rgba(0, 0, 0, 40); }")
+        self.titolo_nota.setStyleSheet("font-size: 17px; font-weight: 700;")
+        self.data_nota.setStyleSheet("font-size: 11px;")
+        self.titolo_nota.setText(nota.title)
+        self.data_nota.setText(data)
         self.testo_nota.setText(nota.content)
         self.velo.setGeometry(self.rect())
         self.velo.raise_()
@@ -422,6 +564,7 @@ class PersonalStudyView(QWidget):
 
     def _chiudi(self, _evento) -> None:
         self.velo.setVisible(False)
+        self._nota_aperta = None
         self.titolo_nota.setText("")
         self.testo_nota.setText("")
 
@@ -430,39 +573,69 @@ class PersonalStudyView(QWidget):
     # ------------------------------------------------------------------
 
     def _nuova_nota(self) -> None:
-        dialogo = DialogoNota(self)
+        dialogo = DialogoNota(self, colore=0)
         if dialogo.exec() and dialogo.risultato:
-            NoteManager.crea(*dialogo.risultato)
+            nuova = NoteManager.crea(*dialogo.risultato)
+            if nuova is not None:
+                ColoriAppunti.imposta(nuova, dialogo.colore)
             self.aggiorna()
 
-    def _modifica_nota(self) -> None:
-        nota = self._nota_aperta
-        if nota is None:
+    def _dopo_nota(self, note_id: int) -> None:
+        """Un appunto e' cambiato: rifa' l'elenco e, se era aperto, il riquadro."""
+        aperta = self._nota_aperta is not None and not self.velo.isHidden()
+        self.aggiorna()
+        if not aperta:
             return
-        dialogo = DialogoNota(self, nota.title, nota.content)
+        nota = next((n for n in self.notes if n.ID == note_id), None)
+        if nota is None:
+            self._chiudi(None)
+        else:
+            self._apri(nota)
+
+    def _menu_nota(self, nota) -> None:
+        """I tre puntini di un appunto."""
+        from PyQt6.QtGui import QCursor
+        from PyQt6.QtWidgets import QMenu
+        from Utility.UserData.SegniDocumento import icona_colore, riempi_menu_colori
+
+        attuale = ColoriAppunti.di(nota.ID)
+        menu = QMenu(self)
+        menu.addAction("Modifica").triggered.connect(lambda _=False: self._modifica_nota(nota))
+        menu.addAction("Copia").triggered.connect(
+            lambda _=False: self._copia(nota.title, nota.content))
+        cambia = menu.addMenu(icona_colore(attuale), "Colore") if attuale else menu.addMenu("Colore")
+
+        def colora(colore: int) -> None:
+            ColoriAppunti.imposta(nota.ID, colore)
+            self._dopo_nota(nota.ID)
+
+        cambia.addAction("Nessun colore").triggered.connect(lambda _=False: colora(0))
+        cambia.addSeparator()
+        riempi_menu_colori(cambia, colora, attuale=attuale)
+        menu.addAction("Etichette\u2026").triggered.connect(
+            lambda _=False: menu_etichette_nota(self, nota.ID,
+                                                lambda: self._dopo_nota(nota.ID)))
+        menu.addSeparator()
+        menu.addAction("Elimina").triggered.connect(lambda _=False: self._elimina_nota(nota))
+        menu.exec(QCursor.pos())
+
+    def _modifica_nota(self, nota) -> None:
+        dialogo = DialogoNota(self, nota.title, nota.content,
+                              colore=ColoriAppunti.di(nota.ID))
         if dialogo.exec() and dialogo.risultato:
             NoteManager.modifica(nota.ID, *dialogo.risultato)
-            self._chiudi(None)
-            self.aggiorna()
+            ColoriAppunti.imposta(nota.ID, dialogo.colore)
+            self._dopo_nota(nota.ID)
 
-    def _etichette_della_nota(self) -> None:
-        if self._nota_aperta is not None:
-            menu_etichette_nota(self, self._nota_aperta.ID, self.aggiorna)
-
-    def _elimina_nota(self) -> None:
-        nota = self._nota_aperta
-        if nota is None:
-            return
-        from PyQt6.QtWidgets import QMessageBox
-        domanda = QMessageBox(self)
-        domanda.setText(f"Elimino la nota «{nota.title}»?")
-        domanda.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
-        domanda.setDefaultButton(QMessageBox.StandardButton.No)
-        domanda.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog)
-        if domanda.exec() == QMessageBox.StandardButton.Yes:
+    def _elimina_nota(self, nota) -> None:
+        def elimina() -> None:
+            ColoriAppunti.imposta(nota.ID, 0)
             NoteManager.elimina(nota.ID)
             self._chiudi(None)
             self.aggiorna()
+
+        ConfermaApp.chiedi(self.window(), "Elimina appunto",
+                           f"Elimino l'appunto «{nota.title}»?", "Elimina", elimina)
 
     def _menu_filtro(self) -> None:
         """Le etichette: filtra gli appunti, oppure gestiscile."""

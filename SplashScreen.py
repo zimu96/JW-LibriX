@@ -688,6 +688,12 @@ class _SplashScreen(QWidget):
                 # essere ancora pronta (vedi `catalogo_vecchio`).
                 catalogo = Aggiornamenti.catalogo_vecchio(tentativi=3)
                 media = CatalogoMedia.da_aggiornare(lingua)
+                # Anche l'«ULTIM’ORA» di jw.org: la Home la trova gia' pronta.
+                try:
+                    from Utility import UltimOra
+                    UltimOra.leggi(lingua)
+                except Exception:  # noqa: BLE001 - ci riprova la Home
+                    pass
             except Exception as errore:  # noqa: BLE001
                 # Una domanda al server che va storta non e' un motivo per
                 # non aprire il programma: si registra e si parte.  Il

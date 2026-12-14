@@ -170,6 +170,14 @@ class BookmarkManager:
                 chapterNumber=capitolo,
             ))
         connessione.close()
+
+        # Nato da una sottolineatura: le parole stanno nel titolo.
+        from Utility.UserData.AppuntiSegnalibri import parole_del_titolo, titolo_con
+        for segno in elementi:
+            segno.sottolineato = parole_del_titolo(segno.title)
+            if len(segno.sottolineato) > 60:
+                documento = segno.title[:-len(segno.sottolineato) - 5]
+                segno.title = titolo_con(documento, segno.sottolineato[:60] + "…")
         return elementi
 
     @staticmethod

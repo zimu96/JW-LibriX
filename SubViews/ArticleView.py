@@ -54,6 +54,9 @@ from SubViews.WebBrowserArticleView import WebBrowserArticleView
 from Utility import tema
 from Utility.Structures.Generals import BlockRange, Document, Publication
 from Utility.Stuff import HIGHLIGHT_HEX, highlight_color, icon, icona_tabler, CHIARO
+from SubViews.AppuntoSegnalibro import togli_segnalibro
+from Utility.UserData.AppuntiSegnalibri import titolo_con
+from Utility.UserData.SegniDocumento import js_vai
 from Utility.UserData.BookmarkManager import BookmarkManager
 from Utility.UserData.SegniDocumento import chiedi_colore, icona_colore, riempi_menu_colori
 from Utility.UserData.HighlightManager import HighlightManager
@@ -482,6 +485,10 @@ class ArticleView(QWidget):
                                               ancora=ancora)
         self.pannello = PannelloRiferimenti(self)
         self.pannello.chiuso.connect(self._chiudi_riferimento)
+        self.pannello.appuntoCambiato.connect(self.segniCambiati.emit)
+        self.pannello.segnalibroTolto.connect(self._segnalibro_tolto)
+        self.pannello.vaiAlSegno.connect(lambda segno: self.article.web.run(js_vai(segno)))
+        self.article.appuntoRichiesto.connect(self._apri_appunto)
         self.pannello.aperturaRichiesta.connect(self.riferimentoDaAprire.emit)
         self.pannello.scaricaRichiesta.connect(self.scaricaCitataRichiesta.emit)
         # Pubblicazione o Bibbia NON scaricata (letta online): il riquadro usa il
@@ -1516,8 +1523,12 @@ class ArticleView(QWidget):
         from Utility.UserData.SegniDocumento import colore_ultimo
         return colore_ultimo(self.pub, self._document_id())
 
-    def _aggiungi_segnalibro(self, colore: int) -> None:
-        """Salva il segnalibro sulla selezione appena fatta."""
+    def _aggiungi_segnalibro(self, colore: int, sottolineando: bool = True) -> None:
+        """Salva il segnalibro sulla selezione appena fatta.
+
+        ``sottolineando``: l'utente ha selezionato delle parole, che diventano
+        il titolo.  Dal menu' del versetto no.
+        """
         paragrafo = int(self._selezione.get("paragrafo", 0) or 0)
         if paragrafo <= 0:
             self.avviso.emit(
@@ -1527,7 +1538,8 @@ class ArticleView(QWidget):
             pub=self.pub,
             document_id=self._document_id(),
             identifier=paragrafo,
-            title=self._titolo_documento(),
+            title=titolo_con(self._titolo_documento(),
+                             str(self._selezione.get("testo", "")) if sottolineando else ""),
             snippet=str(self._selezione.get("testo", "")),
             color=colore,
         )
@@ -1654,7 +1666,8 @@ class ArticleView(QWidget):
 
     def _segnalibro_chiedendo_colore(self) -> None:
         """Il segnalibro dal menu' del versetto: prima si sceglie il colore."""
-        chiedi_colore(self, QCursor.pos(), self._aggiungi_segnalibro)
+        chiedi_colore(self, QCursor.pos(),
+                      lambda colore: self._aggiungi_segnalibro(colore, False))
 
     def _ricolora_segnalibro(self, segno, colore: int) -> None:
         """Un segnalibro gia' messo cambia colore: nella pagina e nella fascia."""
@@ -1663,9 +1676,29 @@ class ArticleView(QWidget):
         self.article.mostra_segnalibri()
         self.segniCambiati.emit()
         self.avviso.emit("Colore del segnalibro cambiato")
+        aperto = self.pannello.appunto.segno
+        if aperto is not None and aperto.ID == segno.ID:
+            self._apri_appunto(segno.ID)
+
+    def _apri_appunto(self, numero: int) -> None:
+        """Il segno premuto nel testo: a destra si scrive il suo appunto."""
+        for segno in BookmarkManager.get_bookmarks(self.pub):
+            if segno.ID == numero:
+                self.pannello.mostra_appunto(segno)
+                self._riquadro(True)
+                return
 
     def _rimuovi_segnalibro(self, segno) -> None:
-        BookmarkManager.remove_bookmark(segno.ID)
+        togli_segnalibro(self.window(), segno, lambda: self._segnalibro_tolto(segno.ID))
+
+    def _segnalibro_tolto(self, numero: int = 0) -> None:
+        aperto = self.pannello.appunto.segno
+        if aperto is not None and aperto.ID == numero:
+            self.pannello.appunto.segno = None
+            self.pannello.appunto.hide()
+            self.pannello.puntini.hide()
+            self.pannello.web.show()
+            self._chiudi_riferimento()
         self.article.mostra_segnalibri()
         self.segniCambiati.emit()
         self.avviso.emit("Segnalibro rimosso")
