@@ -27,6 +27,18 @@ Versione **1.1.3** (l'ultima: si scarica dalla pagina delle
 |---|
 | ![Schermo esterno](docs/immagini/schermo-esterno.png) |
 
+| Novità 1.1.3: **ULTIM’ORA** in cima alla Home |
+|---|
+| ![Ultim'ora](docs/immagini/ultim-ora.png) |
+
+| Novità 1.1.3: **appunti sui segnalibri**, nel pannello di destra |
+|---|
+| ![Appunto sul segnalibro](docs/immagini/appunto-segnalibro.png) |
+
+| Novità 1.1.3: **Ricerche** con gli appunti colorati | Novità 1.1.3: scrivere un appunto e scegliere il colore |
+|---|---|
+| ![Ricerche](docs/immagini/ricerche-appunti.png) | ![Colore dell'appunto](docs/immagini/appunto-colore.png) |
+
 ## Cosa fa
 
 Tutto quello che ti aspetti da JW Library:
